@@ -6,7 +6,11 @@ import { createClient } from "@/lib/supabase/client";
 import AuthGateModal from "./AuthGateModal";
 import PromotionSubHeader from "./PromotionSubHeader";
 
-export default function RugReflexNav() {
+export default function RugReflexNav({
+  showPromotionSubHeader = true,
+}: {
+  showPromotionSubHeader?: boolean;
+} = {}) {
   const [authenticated, setAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -62,8 +66,8 @@ export default function RugReflexNav() {
           </div>
 
           <div>
-            <p className="text-sm font-black tracking-[0.08em]">RUGREFLEX</p>
-            <p className="hidden text-[9px] uppercase tracking-[0.22em] text-white/35 sm:block">
+            <p className="text-sm font-black tracking-[0.08em] text-white">RUGREFLEX</p>
+            <p className="hidden text-[9px] uppercase tracking-[0.22em] text-white/65 sm:block">
               Token Risk Intelligence
             </p>
           </div>
@@ -195,7 +199,7 @@ export default function RugReflexNav() {
       </div>
     )}
 
-    <PromotionSubHeader />
+    {showPromotionSubHeader && <PromotionSubHeader />}
 
     <AuthGateModal
       open={gateOpen}
