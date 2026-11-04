@@ -48,6 +48,11 @@ export async function GET(request: NextRequest) {
       visitorId,
     } = await getIdentity(request);
 
+    console.log("RugReflex history-memory:", {
+      userId: user?.id ?? null,
+      visitorId,
+    });
+
     const requestedId =
       request.nextUrl.searchParams.get("id");
 

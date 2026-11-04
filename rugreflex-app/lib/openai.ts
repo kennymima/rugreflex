@@ -1,40 +1,34 @@
-const OPENAI_API_URL = "https://api.openai.com/v1/responses";
-const DEFAULT_MODEL = "gpt-5.6-luna";
+const GEMINI_API_URL =
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
 
-type OpenAIResponse = {
-  output_text?: string;
-  output?: Array<{
-    type?: string;
-    content?: Array<{
-      type?: string;
-      text?: string;
-    }>;
+type GeminiResponse = {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        text?: string;
+      }>;
+    };
   }>;
 };
 
 function getApiKey(): string {
-  const key = process.env.OPENAI_API_KEY;
+  const key = process.env.GEMINI_API_KEY;
 
   if (!key) {
-    throw new Error("OPENAI_API_KEY is not configured.");
+    throw new Error("GEMINI_API_KEY is not configured.");
   }
 
   return key;
 }
 
-function extractText(data: OpenAIResponse): string {
-  if (typeof data.output_text === "string" && data.output_text.trim()) {
-    return data.output_text.trim();
-  }
-
-  const text = data.output
-    ?.flatMap((item) => item.content ?? [])
-    .filter((item) => item.type === "output_text" && typeof item.text === "string")
-    .map((item) => item.text)
-    .join("\n")
-    .trim();
-
-  return text || "";
+function extractText(data: GeminiResponse): string {
+  return (
+    data.candidates
+      ?.flatMap((candidate) => candidate.content?.parts ?? [])
+      .map((part) => part.text ?? "")
+      .join("")
+      .trim() || ""
+  );
 }
 
 export async function generateRugReflexAI(params: {
@@ -42,31 +36,56 @@ export async function generateRugReflexAI(params: {
   input: string;
   model?: string;
 }): Promise<string> {
-  const response = await fetch(OPENAI_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${getApiKey()}`,
-      "Content-Type": "application/json",
+  const requestBody = {
+    systemInstruction: {
+      parts: [{ text: params.instructions }],
     },
-    body: JSON.stringify({
-      model: params.model || process.env.OPENAI_MODEL || DEFAULT_MODEL,
-      instructions: params.instructions,
-      input: params.input,
-    }),
-  });
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: params.input }],
+      },
+    ],
+  };
 
-  if (!response.ok) {
+  let response: Response | null = null;
+  let lastError = "";
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    response = await fetch(GEMINI_API_URL, {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": getApiKey(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(requestBody),
+    });
+
+    if (response.ok) {
+      break;
+    }
+
     const errorText = await response.text();
-    throw new Error(
-      `OpenAI API request failed (${response.status}): ${errorText.slice(0, 500)}`
-    );
+    lastError = `Gemini API request failed (${response.status}): ${errorText.slice(0, 500)}`;
+
+    if (response.status !== 429 && response.status !== 503) {
+      throw new Error(lastError);
+    }
+
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+    }
   }
 
-  const data = (await response.json()) as OpenAIResponse;
+  if (!response || !response.ok) {
+    throw new Error(lastError || "Gemini API request failed.");
+  }
+
+  const data = (await response.json()) as GeminiResponse;
   const text = extractText(data);
 
   if (!text) {
-    throw new Error("OpenAI returned an empty response.");
+    throw new Error("Gemini returned an empty response.");
   }
 
   return text;

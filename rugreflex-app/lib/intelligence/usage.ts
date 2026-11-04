@@ -1,4 +1,4 @@
-import { createAdminClient } from "@/lib/supabase/server";
+import { createAdminClient, createClient } from "@/lib/supabase/server";
 
 export const RESEARCH_MONTHLY_LIMIT = Number(
   process.env.RUGREFLEX_RESEARCH_MONTHLY_LIMIT ?? 100
@@ -16,11 +16,11 @@ type ResearchUsageResult = {
 };
 
 export async function checkAndConsumeResearch(): Promise<ResearchUsageResult> {
-  const admin = await createAdminClient();
+  const supabase = await createClient();
 
   const {
     data: { user },
-  } = await admin.auth.getUser();
+  } = await supabase.auth.getUser();
 
   if (!user) {
     return {
@@ -28,6 +28,28 @@ export async function checkAndConsumeResearch(): Promise<ResearchUsageResult> {
       reason: "unauthenticated",
       used: 0,
       remaining: 0,
+    };
+  }
+
+  const admin = await createAdminClient();
+
+  const { data: adminUser } = await admin
+    .from("admin_users")
+    .select("role, active")
+    .eq("user_id", user.id)
+    .eq("active", true)
+    .maybeSingle();
+
+  const isAdmin =
+    adminUser?.role === "admin" &&
+    adminUser.active === true;
+
+  if (isAdmin) {
+    return {
+      allowed: true,
+      reason: "allowed",
+      used: 0,
+      remaining: RESEARCH_MONTHLY_LIMIT,
     };
   }
 

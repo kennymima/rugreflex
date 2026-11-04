@@ -104,6 +104,10 @@ export default function RugReflexNav({
             Referrals
           </Link>
 
+          <Link href="/mining" className="rounded-lg px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/[0.08] hover:text-emerald-200">
+            REFLEX Mining
+          </Link>
+
           {authenticated ? (
             <Link href="/chat" className="rounded-lg px-3 py-2 text-xs font-semibold text-white/55 transition hover:bg-white/[0.05] hover:text-white">
               RugReflex Assist
@@ -188,6 +192,10 @@ export default function RugReflexNav({
           </Link>
           <Link href="/referrals" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-4 py-3 text-sm font-semibold text-white/75 hover:bg-white/[0.05] hover:text-white">
             Referrals
+          </Link>
+
+          <Link href="/mining" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-4 py-3 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/[0.08]">
+            REFLEX Mining
           </Link>
           <Link href="/chat" onClick={() => setMobileMenuOpen(false)} className="rounded-xl px-4 py-3 text-sm font-semibold text-white/75 hover:bg-white/[0.05] hover:text-white">
             Assist

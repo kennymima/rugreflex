@@ -19,6 +19,7 @@ type ScanHistory = {
   mint_authority_active: boolean | null;
   freeze_authority_active: boolean | null;
   scanned_at: string;
+  report_snapshot?: Record<string, any> | null;
 };
 
 function formatUsd(value: number | null) {
@@ -83,6 +84,37 @@ function formatDate(value: string) {
     dateStyle: "medium",
     timeStyle: "short",
   });
+}
+
+function getWalletAddress(scan: ScanHistory) {
+  const snapshot = scan.report_snapshot as any;
+
+  return (
+    snapshot?.deployer?.address ??
+    snapshot?.deployer?.wallet ??
+    snapshot?.deployerAddress ??
+    snapshot?.walletAddress ??
+    null
+  );
+}
+
+function copyAddress(value: string) {
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  textarea.style.pointerEvents = "none";
+
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+
+  try {
+    document.execCommand("copy");
+  } finally {
+    document.body.removeChild(textarea);
+  }
 }
 
 export default function HistoryPage() {
@@ -293,6 +325,44 @@ export default function HistoryPage() {
                           scan.scanned_at
                         )}
                       </p>
+
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyAddress(scan.token_mint)
+                          }
+                          className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-white/60 transition hover:border-red-400/30 hover:text-white"
+                        >
+                          Copy Mint
+                        </button>
+
+                        {getWalletAddress(scan) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const wallet =
+                                getWalletAddress(scan);
+
+                              if (wallet) {
+                                copyAddress(wallet);
+                              }
+                            }}
+                            className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-white/60 transition hover:border-red-400/30 hover:text-white"
+                          >
+                            Copy Wallet
+                          </button>
+                        )}
+
+                        <a
+                          href={`https://dexscreener.com/solana/${scan.token_mint}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg border border-[#800020]/40 bg-[#800020]/15 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-red-200 transition hover:bg-[#800020]/30"
+                        >
+                          View on DexScreener
+                        </a>
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-4">

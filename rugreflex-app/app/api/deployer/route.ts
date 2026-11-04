@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createAdminClient } from "@/lib/supabase/server";
 
 function getApiKey(): string {
   const key = process.env.HELIUS_API_KEY;
@@ -366,6 +367,734 @@ async function findCreationWallet(
       blockTime: null,
     };
   }
+}
+
+
+type DeploymentOutcome =
+  | "RUG_ASSOCIATED"
+  | "OTHER_OBSERVED"
+  | "UNCLASSIFIED";
+
+type DeployerDeployment = {
+  mint: string;
+  name: string | null;
+  symbol: string | null;
+  signature: string;
+  blockTime: number | null;
+  outcome: DeploymentOutcome;
+  evidence: string[];
+};
+
+type DeploymentHistory = {
+  deployments: DeployerDeployment[];
+  observedDeploymentCount: number;
+  rugAssociatedCount: number;
+  otherObservedCount: number;
+  unclassifiedCount: number;
+  investigatedTransactionCount: number;
+  evidence: string[];
+};
+
+const TOKEN_PROGRAM_IDS = new Set([
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxH",
+]);
+
+function getInstructionProgramId(
+  instruction: unknown
+): string | null {
+  if (
+    !instruction ||
+    typeof instruction !== "object"
+  ) {
+    return null;
+  }
+
+  const value =
+    instruction as {
+      programId?: unknown;
+      program?: unknown;
+    };
+
+  if (
+    typeof value.programId === "string"
+  ) {
+    return value.programId;
+  }
+
+  if (
+    typeof value.program === "string"
+  ) {
+    return value.program;
+  }
+
+  return null;
+}
+
+function getInstructionType(
+  instruction: unknown
+): string | null {
+  if (
+    !instruction ||
+    typeof instruction !== "object"
+  ) {
+    return null;
+  }
+
+  const value =
+    instruction as {
+      parsed?: {
+        type?: unknown;
+      };
+      type?: unknown;
+    };
+
+  if (
+    typeof value.parsed?.type === "string"
+  ) {
+    return value.parsed.type;
+  }
+
+  if (
+    typeof value.type === "string"
+  ) {
+    return value.type;
+  }
+
+  return null;
+}
+
+function getInstructionMint(
+  instruction: unknown
+): string | null {
+  if (
+    !instruction ||
+    typeof instruction !== "object"
+  ) {
+    return null;
+  }
+
+  const value =
+    instruction as {
+      parsed?: {
+        info?: {
+          mint?: unknown;
+        };
+      };
+    };
+
+  const mint =
+    value.parsed?.info?.mint;
+
+  return isWalletAddress(mint)
+    ? mint
+    : null;
+}
+
+function getTransactionInstructions(
+  transaction: any
+): unknown[] {
+  const outer =
+    transaction?.transaction?.message?.instructions;
+
+  const inner =
+    Array.isArray(
+      transaction?.meta?.innerInstructions
+    )
+      ? transaction.meta.innerInstructions.flatMap(
+          (item: any) =>
+            Array.isArray(item?.instructions)
+              ? item.instructions
+              : []
+        )
+      : [];
+
+  return [
+    ...(Array.isArray(outer)
+      ? outer
+      : []),
+    ...inner,
+  ];
+}
+
+function isLikelyTokenCreationTransaction(
+  transaction: any,
+  wallet: string
+): string | null {
+  const accountKeys =
+    transaction?.transaction?.message?.accountKeys;
+
+  if (
+    !Array.isArray(accountKeys)
+  ) {
+    return null;
+  }
+
+  const feePayer =
+    extractFirstAccount(accountKeys[0]);
+
+  if (
+    feePayer !== wallet
+  ) {
+    return null;
+  }
+
+  const instructions =
+    getTransactionInstructions(
+      transaction
+    );
+
+  for (
+    const instruction of instructions
+  ) {
+    const programId =
+      getInstructionProgramId(
+        instruction
+      );
+
+    const instructionType =
+      getInstructionType(
+        instruction
+      );
+
+    if (
+      !programId ||
+      !TOKEN_PROGRAM_IDS.has(
+        programId
+      )
+    ) {
+      continue;
+    }
+
+    if (
+      instructionType ===
+        "initializeMint" ||
+      instructionType ===
+        "initializeMint2"
+    ) {
+      const mint =
+        getInstructionMint(
+          instruction
+        );
+
+      if (mint) {
+        return mint;
+      }
+    }
+  }
+
+  return null;
+}
+
+
+function collectHistoricalText(
+  value: unknown,
+  depth = 0
+): string {
+  if (
+    depth > 5 ||
+    value === null ||
+    value === undefined
+  ) {
+    return "";
+  }
+
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+
+  if (Array.isArray(value)) {
+    return value
+      .map((item) =>
+        collectHistoricalText(item, depth + 1)
+      )
+      .join(" ");
+  }
+
+  if (typeof value === "object") {
+    return Object.entries(
+      value as Record<string, unknown>
+    )
+      .map(
+        ([key, item]) =>
+          `${key} ${collectHistoricalText(item, depth + 1)}`
+      )
+      .join(" ");
+  }
+
+  return "";
+}
+
+function classifyHistoricalDeployment(
+  row: {
+    risk_score?: unknown;
+    risk_label?: unknown;
+    report_snapshot?: unknown;
+  }
+): {
+  outcome: DeploymentOutcome;
+  evidence: string[];
+} {
+  const evidence: string[] = [];
+
+  const snapshotText =
+    collectHistoricalText(
+      row.report_snapshot
+    ).toLowerCase();
+
+  const rugTerms = [
+    "rugged",
+    "rug pull",
+    "rug-pull",
+    "liquidity drained",
+    "liquidity removed",
+    "liquidity was drained",
+    "scam token",
+  ];
+
+  const matchedTerms =
+    rugTerms.filter((term) =>
+      snapshotText.includes(term)
+    );
+
+  if (matchedTerms.length > 0) {
+    evidence.push(
+      `Stored RugReflex investigation contains explicit rug-related evidence: ${matchedTerms.join(", ")}.`
+    );
+
+    return {
+      outcome: "RUG_ASSOCIATED",
+      evidence,
+    };
+  }
+
+  if (
+    typeof row.risk_label === "string" &&
+    row.risk_label.trim()
+  ) {
+    evidence.push(
+      `Historical RugReflex investigation recorded risk level ${row.risk_label}.`
+    );
+  }
+
+  if (
+    typeof row.risk_score === "number" &&
+    Number.isFinite(row.risk_score)
+  ) {
+    evidence.push(
+      `Historical RugReflex investigation recorded risk score ${Math.round(row.risk_score)}.`
+    );
+  }
+
+  return {
+    outcome: "OTHER_OBSERVED",
+    evidence,
+  };
+}
+
+async function getHistoricalDeploymentEvidence(
+  mints: string[]
+): Promise<
+  Map<
+    string,
+    {
+      outcome: DeploymentOutcome;
+      evidence: string[];
+    }
+  >
+> {
+  const results = new Map<
+    string,
+    {
+      outcome: DeploymentOutcome;
+      evidence: string[];
+    }
+  >();
+
+  if (mints.length === 0) {
+    return results;
+  }
+
+  try {
+    const supabase =
+      await createAdminClient();
+
+    const {
+      data,
+      error,
+    } = await supabase
+      .from("scan_history")
+      .select(
+        "token_mint,risk_score,risk_label,report_snapshot,scanned_at"
+      )
+      .in(
+        "token_mint",
+        mints
+      )
+      .order("scanned_at", {
+        ascending: false,
+      });
+
+    if (error) {
+      throw error;
+    }
+
+    for (const row of data ?? []) {
+      const mint =
+        typeof row.token_mint === "string"
+          ? row.token_mint
+          : null;
+
+      if (
+        !mint ||
+        results.has(mint)
+      ) {
+        continue;
+      }
+
+      results.set(
+        mint,
+        classifyHistoricalDeployment(row)
+      );
+    }
+  } catch (error) {
+    console.warn(
+      "Historical RugReflex deployment evidence unavailable:",
+      error
+    );
+  }
+
+  return results;
+}
+
+async function investigateDeploymentHistory(
+  wallet: string
+): Promise<DeploymentHistory> {
+  const evidence: string[] = [];
+
+  const deployments: DeployerDeployment[] =
+    [];
+
+  const seenMints =
+    new Set<string>();
+
+
+  const detectedMints = new Set<string>();
+let investigatedTransactionCount = 0;
+
+  /*
+   * Deliberately bounded:
+   * 10 pages x 100 signatures.
+   *
+   * This keeps a normal token scan from becoming
+   * an unbounded historical RPC investigation.
+   */
+  const maxPages = 10;
+  const pageSize = 100;
+
+  let before:
+    string | undefined;
+
+  for (
+    let page = 0;
+    page < maxPages;
+    page += 1
+  ) {
+    const params: unknown[] = [
+      wallet,
+      {
+        limit: pageSize,
+      },
+    ];
+
+    if (before) {
+      (
+        params[1] as {
+          limit: number;
+          before?: string;
+        }
+      ).before = before;
+    }
+
+    let signatures: any[];
+
+    try {
+      const result =
+        await heliusRequest(
+          "getSignaturesForAddress",
+          params
+        );
+
+      signatures =
+        Array.isArray(result)
+          ? result
+          : [];
+    } catch {
+      evidence.push(
+        "Historical deployer transaction retrieval was partially unavailable."
+      );
+      break;
+    }
+
+    if (
+      signatures.length === 0
+    ) {
+      break;
+    }
+
+    const signatureValues =
+      signatures
+        .map((item) =>
+          typeof item?.signature ===
+          "string"
+            ? item.signature
+            : null
+        )
+        .filter(
+          (
+            value
+          ): value is string =>
+            value !== null
+        );
+
+    /*
+     * Fetch transaction details in small
+     * concurrent groups instead of firing the
+     * entire page at once.
+     */
+    for (
+      let start = 0;
+      start < signatureValues.length;
+      start += 20
+    ) {
+      const batch =
+        signatureValues.slice(
+          start,
+          start + 20
+        );
+
+      const transactions =
+        await Promise.all(
+          batch.map(
+            async (signature) => {
+              try {
+                return await heliusRequest(
+                  "getTransaction",
+                  [
+                    signature,
+                    {
+                      encoding:
+                        "jsonParsed",
+                      maxSupportedTransactionVersion:
+                        0,
+                    },
+                  ]
+                );
+              } catch {
+                return null;
+              }
+            }
+          )
+        );
+
+      for (
+        let index = 0;
+        index < transactions.length;
+        index += 1
+      ) {
+        investigatedTransactionCount +=
+          1;
+
+        const transaction =
+          transactions[index];
+
+        if (!transaction) {
+          continue;
+        }
+
+        const mint =
+          isLikelyTokenCreationTransaction(
+            transaction,
+            wallet
+          );
+
+        if (
+          !mint ||
+          seenMints.has(mint)
+        ) {
+          continue;
+        }
+
+        seenMints.add(mint);
+        detectedMints.add(mint);
+
+        let name: string | null =
+          null;
+        let symbol: string | null =
+          null;
+
+        try {
+          const asset =
+            await heliusRequest(
+              "getAsset",
+              [
+                {
+                  id: mint,
+                  displayOptions: {
+                    showFungible: true,
+                  },
+                },
+              ]
+            );
+
+          name =
+            typeof asset?.content?.metadata
+              ?.name === "string"
+              ? asset.content.metadata.name
+              : null;
+
+          symbol =
+            typeof asset?.content?.metadata
+              ?.symbol === "string"
+              ? asset.content.metadata.symbol
+              : null;
+        } catch {
+          /*
+           * Metadata is optional. The deployment
+           * itself remains a valid observed signal.
+           */
+        }
+
+        const signature =
+          signatureValues[
+            start + index
+          ];
+
+        const matchingSignature =
+          signatures.find(
+            (item) =>
+              item?.signature ===
+              signature
+          );
+
+        deployments.push({
+          mint,
+          name,
+          symbol,
+          signature,
+          blockTime:
+            typeof matchingSignature?.blockTime ===
+            "number"
+              ? matchingSignature.blockTime
+              : typeof transaction?.blockTime ===
+                  "number"
+                ? transaction.blockTime
+                : null,
+          outcome:
+            "UNCLASSIFIED",
+          evidence: [
+            "Wallet was the fee payer of a transaction containing an initializeMint instruction for this mint.",
+            "The deployment is classified as observed blockchain activity; outcome classification requires separate historical token-risk evidence.",
+          ],
+        });
+      }
+    }
+
+    const oldest =
+      signatures[
+        signatures.length - 1
+      ];
+
+    before =
+      typeof oldest?.signature ===
+      "string"
+        ? oldest.signature
+        : undefined;
+
+    if (
+      signatures.length <
+      pageSize
+    ) {
+      break;
+    }
+  }
+
+  /*
+   * Keep the classification conservative.
+   * Do not call a token successful merely because
+   * it still exists, and do not call it a rug without
+   * an actual RugReflex-supported signal.
+   */
+  const historicalEvidence =
+    await getHistoricalDeploymentEvidence(
+      Array.from(detectedMints)
+    );
+
+  for (const deployment of deployments) {
+    const historical =
+      historicalEvidence.get(
+        deployment.mint
+      );
+
+    if (!historical) {
+      continue;
+    }
+
+    deployment.outcome =
+      historical.outcome;
+
+    deployment.evidence.push(
+      ...historical.evidence
+    );
+  }
+
+  const rugAssociatedCount =
+    deployments.filter(
+      (item) =>
+        item.outcome ===
+        "RUG_ASSOCIATED"
+    ).length;
+
+  const otherObservedCount =
+    deployments.filter(
+      (item) =>
+        item.outcome ===
+        "OTHER_OBSERVED"
+    ).length;
+
+  const unclassifiedCount =
+    deployments.filter(
+      (item) =>
+        item.outcome ===
+        "UNCLASSIFIED"
+    ).length;
+
+  if (
+    deployments.length > 0
+  ) {
+    evidence.push(
+      `RugReflex observed ${deployments.length} token deployment transaction${deployments.length === 1 ? "" : "s"} attributable to the investigated deployer wallet within the bounded historical window.`
+    );
+  } else {
+    evidence.push(
+      "No token-mint creation transactions were identified within the bounded historical window."
+    );
+  }
+
+  return {
+    deployments,
+    observedDeploymentCount:
+      deployments.length,
+    rugAssociatedCount,
+    otherObservedCount,
+    unclassifiedCount,
+    investigatedTransactionCount,
+    evidence,
+  };
 }
 
 async function analyzeWalletProfile(
@@ -1239,7 +1968,45 @@ export async function GET(
 
     /*
      * =====================================================
-     * STEP 7 — RISK FLAGS
+     * STEP 7 — DEPLOYMENT HISTORY INTELLIGENCE
+     * =====================================================
+     */
+
+    let deploymentHistory: DeploymentHistory = {
+      deployments: [],
+      observedDeploymentCount: 0,
+      rugAssociatedCount: 0,
+      otherObservedCount: 0,
+      unclassifiedCount: 0,
+      investigatedTransactionCount: 0,
+      evidence: [],
+    };
+
+    if (deployer) {
+      try {
+        deploymentHistory =
+          await investigateDeploymentHistory(
+            deployer
+          );
+
+        evidence.push(
+          ...deploymentHistory.evidence
+        );
+      } catch (error) {
+        console.error(
+          "Unable to build deployer deployment history:",
+          error
+        );
+
+        evidence.push(
+          "Historical token deployment investigation could not be completed."
+        );
+      }
+    }
+
+    /*
+     * =====================================================
+     * STEP 8 — RISK FLAGS
      * =====================================================
      */
 
@@ -1350,7 +2117,7 @@ export async function GET(
 
     /*
      * =====================================================
-     * STEP 8 — CREATION HISTORY
+     * STEP 9 — CREATION HISTORY
      * =====================================================
      */
 
@@ -1389,7 +2156,7 @@ export async function GET(
 
     /*
      * =====================================================
-     * STEP 9 — WALLET AGE INTELLIGENCE
+     * STEP 10 — WALLET AGE INTELLIGENCE
      * =====================================================
      */
 
@@ -1405,7 +2172,7 @@ export async function GET(
 
     /*
      * =====================================================
-     * STEP 10 — RESPONSE
+     * STEP 11 — RESPONSE
      * =====================================================
      */
 
@@ -1442,6 +2209,35 @@ export async function GET(
 
         historicalCreator:
           creationWallet,
+
+        /*
+         * =================================================
+         * FEATURE 3 — DEPLOYMENT HISTORY
+         * =================================================
+         */
+
+        deploymentHistory: {
+          deployments:
+            deploymentHistory.deployments,
+
+          observedDeploymentCount:
+            deploymentHistory.observedDeploymentCount,
+
+          rugAssociatedCount:
+            deploymentHistory.rugAssociatedCount,
+
+          otherObservedCount:
+            deploymentHistory.otherObservedCount,
+
+          unclassifiedCount:
+            deploymentHistory.unclassifiedCount,
+
+          investigatedTransactionCount:
+            deploymentHistory.investigatedTransactionCount,
+
+          evidence:
+            deploymentHistory.evidence,
+        },
 
         flags,
 

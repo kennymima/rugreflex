@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import AnnouncementManager from "./components/AnnouncementManager";
 
 type Settings = {
   pro_enabled: boolean;
@@ -874,6 +875,8 @@ export default function AdminPage() {
           </div>
         </section>
 
+        <AnnouncementManager />
+
         <section className="mt-8 rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
           <h2 className="text-lg font-semibold">Admin Modules</h2>
 
@@ -886,13 +889,24 @@ export default function AdminPage() {
               "Advertisement Management",
               "Feature Toggles",
               "System Configuration",
+              "REFLEX Mining",
             ].map((module) => (
-              <div
-                key={module}
-                className="rounded-xl border border-zinc-800 px-4 py-3 text-sm text-zinc-300"
-              >
-                {module}
-              </div>
+              module === "REFLEX Mining" ? (
+                <a
+                  key={module}
+                  href="/admin/mining"
+                  className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-500/10"
+                >
+                  {module} →
+                </a>
+              ) : (
+                <div
+                  key={module}
+                  className="rounded-xl border border-zinc-800 px-4 py-3 text-sm text-zinc-300"
+                >
+                  {module}
+                </div>
+              )
             ))}
           </div>
         </section>

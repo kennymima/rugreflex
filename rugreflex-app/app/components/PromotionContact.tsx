@@ -88,6 +88,9 @@ export default function PromotionContact() {
   );
 
   const [payment, setPayment] = useState<PaymentState | null>(null);
+  const [copiedField, setCopiedField] = useState<"wallet" | "reference" | null>(
+    null
+  );
 
   async function submitRequest(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -134,9 +137,7 @@ export default function PromotionContact() {
     try {
       const response = await fetch("/api/advertisements/payment", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           advertisementId: selectedAd.id,
           packageId: selectedPackageId,
@@ -147,6 +148,38 @@ export default function PromotionContact() {
       const data = await response.json();
 
       if (!response.ok) {
+        if (
+          response.status === 409 ||
+          String(data?.error || "").toLowerCase().includes("already been created")
+        ) {
+          const recoveryResponse = await fetch(
+            `/api/advertisements/payment?advertisementId=${encodeURIComponent(
+              selectedAd.id
+            )}`,
+            { cache: "no-store" }
+          );
+
+          const recoveryData = await recoveryResponse.json();
+
+          if (recoveryResponse.ok && recoveryData?.payment) {
+            setPayment({
+              advertisementId: selectedAd.id,
+              packageId: Number(
+                recoveryData?.advertisement?.package_id ??
+                  selectedPackageId ??
+                  0
+              ),
+              currency: recoveryData.payment.currency,
+              reference: recoveryData.payment.reference,
+              amount: Number(recoveryData.payment.amount),
+              receivingWallet: recoveryData.payment.receiving_wallet,
+              transactionSignature: "",
+            });
+            setPaymentMessage("");
+            return;
+          }
+        }
+
         setPaymentMessage(
           data?.error || "Unable to create the advertising payment."
         );
@@ -218,57 +251,21 @@ export default function PromotionContact() {
     }
   }
 
-  async function openPayment(ad: Advertisement) {
+  function openPayment(ad: Advertisement) {
     setSelectedAd(ad);
-    setSelectedPackageId(ad.package_id);
+    setSelectedPackageId(null);
     setPayment(null);
     setPaymentMessage("");
     setCreatingPayment(false);
+    setCopiedField(null);
 
-    if (ad.currency === "USDC" || ad.currency === "RFLX") {
-      setSelectedCurrency(ad.currency);
-    } else if (!usdcEnabled && rflxEnabled) {
+    if (!usdcEnabled && rflxEnabled) {
       setSelectedCurrency("RFLX");
     } else {
       setSelectedCurrency("USDC");
     }
 
     setPaymentOpen(true);
-
-    try {
-      const response = await fetch(
-        `/api/advertisements/payment?advertisementId=${encodeURIComponent(
-          ad.id
-        )}`,
-        { cache: "no-store" }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        setPaymentMessage(
-          data?.error || "Unable to load the existing payment."
-        );
-        return;
-      }
-
-      if (data?.payment) {
-        setPayment({
-          advertisementId: ad.id,
-          packageId: Number(
-            data?.advertisement?.package_id ?? ad.package_id ?? 0
-          ),
-          currency: data.payment.currency,
-          reference: data.payment.reference,
-          amount: Number(data.payment.amount),
-          receivingWallet: data.payment.receiving_wallet,
-          transactionSignature: "",
-        });
-      }
-    } catch (error) {
-      console.error("Advertisement payment recovery error:", error);
-      setPaymentMessage("Unable to load the existing payment.");
-    }
   }
 
   function formatDate(value: string | null) {
@@ -345,15 +342,15 @@ export default function PromotionContact() {
           <div className="my-8 w-full max-w-lg rounded-3xl border border-white/15 bg-[#1b050c] p-6 shadow-2xl sm:p-7">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/60">
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/85">
                   Promote a Token
                 </p>
 
-                <h2 className="mt-2 text-xl font-black">
+                <h2 className="mt-2 text-xl font-black text-white">
                   Advertising Request
                 </h2>
 
-                <p className="mt-2 text-xs leading-5 text-white/65">
+                <p className="mt-2 text-xs leading-5 text-white/85">
                   Submit your token for review. Approval is required before
                   payment and activation.
                 </p>
@@ -436,7 +433,7 @@ export default function PromotionContact() {
               />
 
               {message && (
-                <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-xs text-white/60">
+                <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-xs text-white/80">
                   {message}
                 </p>
               )}
@@ -459,15 +456,15 @@ export default function PromotionContact() {
           <div className="my-8 w-full max-w-lg rounded-3xl border border-white/15 bg-[#1b050c] p-6 shadow-2xl sm:p-7">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/60">
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/85">
                   Advertising Payment
                 </p>
 
-                <h2 className="mt-2 text-xl font-black">
+                <h2 className="mt-2 text-xl font-black text-white">
                   {selectedAd.token_name}
                 </h2>
 
-                <p className="mt-2 text-xs leading-5 text-white/65">
+                <p className="mt-2 text-xs leading-5 text-white/85">
                   Select the approved promotion duration and payment
                   currency. The advertisement activates only after the exact
                   payment is verified.
@@ -486,7 +483,7 @@ export default function PromotionContact() {
             {!payment && (
               <div className="mt-6 space-y-5">
                 <div>
-                  <p className="mb-2 text-xs font-bold text-white/60">
+                  <p className="mb-2 text-xs font-bold text-white">
                     Promotion duration
                   </p>
 
@@ -503,16 +500,16 @@ export default function PromotionContact() {
                         }`}
                       >
                         <div className="flex justify-between gap-4">
-                          <span className="text-sm font-bold">
+                          <span className="text-sm font-bold text-white">
                             {pkg.name}
                           </span>
 
-                          <span className="text-xs text-white/50">
+                          <span className="text-xs font-bold text-white">
                             {pkg.price_usdc} USDC
                           </span>
                         </div>
 
-                        <p className="mt-1 text-[10px] text-white/35">
+                        <p className="mt-1 text-[10px] text-white/65">
                           {pkg.duration_days} day
                           {pkg.duration_days === 1 ? "" : "s"}
                         </p>
@@ -522,7 +519,7 @@ export default function PromotionContact() {
                 </div>
 
                 <div>
-                  <p className="mb-2 text-xs font-bold text-white/60">
+                  <p className="mb-2 text-xs font-bold text-white">
                     Payment currency
                   </p>
 
@@ -537,7 +534,7 @@ export default function PromotionContact() {
                             : "border-white/[0.08] bg-black/20"
                         }`}
                       >
-                        USDC
+                        <span className="text-white">USDC</span>
                       </button>
                     )}
 
@@ -551,14 +548,14 @@ export default function PromotionContact() {
                             : "border-white/[0.08] bg-black/20"
                         }`}
                       >
-                        RFLX
+                        <span className="text-white">RFLX</span>
                       </button>
                     )}
                   </div>
 
                   {selectedCurrency === "RFLX" &&
                     rflxDiscountPercent > 0 && (
-                      <p className="mt-2 text-[10px] text-white/35">
+                      <p className="mt-2 text-[10px] text-white/80">
                         RFLX payments use the Admin-configured{" "}
                         {rflxDiscountPercent}% discount.
                       </p>
@@ -566,7 +563,7 @@ export default function PromotionContact() {
                 </div>
 
                 {paymentMessage && (
-                  <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-xs text-white/60">
+                  <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-xs text-white/80">
                     {paymentMessage}
                   </p>
                 )}
@@ -610,14 +607,16 @@ export default function PromotionContact() {
                     </p>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
                         void navigator.clipboard.writeText(
                           payment.receivingWallet
-                        )
-                      }
+                        );
+                        setCopiedField("wallet");
+                        window.setTimeout(() => setCopiedField(null), 2000);
+                      }}
                       className="shrink-0 rounded-lg bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-[#64122b]"
                     >
-                      Copy
+                      {copiedField === "wallet" ? "✓ Copied" : "Copy"}
                     </button>
                   </div>
 
@@ -625,9 +624,22 @@ export default function PromotionContact() {
                     Payment reference
                   </p>
 
-                  <p className="mt-2 break-all text-xs text-white/70">
-                    {payment.reference}
-                  </p>
+                  <div className="mt-2 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 p-3">
+                    <p className="min-w-0 flex-1 break-all text-xs font-bold text-white/90">
+                      {payment.reference}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(payment.reference);
+                        setCopiedField("reference");
+                        window.setTimeout(() => setCopiedField(null), 2000);
+                      }}
+                      className="shrink-0 rounded-lg bg-white px-3 py-2 text-[10px] font-black uppercase tracking-wider text-[#64122b]"
+                    >
+                      {copiedField === "reference" ? "✓ Copied" : "Copy"}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-yellow-500/20 bg-yellow-500/[0.04] p-4 text-xs leading-5 text-yellow-100/70">
@@ -649,7 +661,7 @@ export default function PromotionContact() {
                 />
 
                 {paymentMessage && (
-                  <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-xs text-white/60">
+                  <p className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-3 text-xs text-white/80">
                     {paymentMessage}
                   </p>
                 )}

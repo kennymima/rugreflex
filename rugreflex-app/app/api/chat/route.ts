@@ -167,11 +167,13 @@ async function getConversation(
   conversationId?: string
 ) {
   if (conversationId) {
-    const { data } = await admin
+    const { data, error } = await admin
       .from("chat_conversations")
       .select("*")
       .eq("id", conversationId)
       .maybeSingle();
+
+    if (error) throw error;
 
     if (
       data &&
@@ -180,21 +182,9 @@ async function getConversation(
     ) {
       return data;
     }
+
+    throw new Error("Conversation not found or access denied.");
   }
-
-  const query = admin
-    .from("chat_conversations")
-    .select("*")
-    .order("updated_at", { ascending: false })
-    .limit(1);
-
-  const { data: existing } = userId
-    ? await query.eq("user_id", userId)
-    : visitorId
-      ? await query.eq("visitor_id", visitorId)
-      : { data: null };
-
-  if (existing?.[0]) return existing[0];
 
   const { data: created, error } = await admin
     .from("chat_conversations")
@@ -238,11 +228,17 @@ async function getScanHistory(
     .order("scanned_at", { ascending: false })
     .limit(8);
 
-  query = userId
-    ? query.eq("user_id", userId)
-    : visitorId
-      ? query.eq("visitor_id", visitorId)
-      : query.limit(0);
+  if (userId && visitorId) {
+    query = query.or(
+      `user_id.eq.${userId},visitor_id.eq.${visitorId}`
+    );
+  } else if (userId) {
+    query = query.eq("user_id", userId);
+  } else if (visitorId) {
+    query = query.eq("visitor_id", visitorId);
+  } else {
+    query = query.limit(0);
+  }
 
   const { data } = await query;
 
@@ -474,6 +470,11 @@ CORE BEHAVIOR:
 17. Do not repeat the same information unnecessarily.
 18. Do not dump long educational checklists unless the user explicitly asks for a general guide.
 19. Be concise, analytical and decision-useful.
+20. When asked about the last, latest or most recent scan, answer specifically from the supplied latest scan summary.
+21. Present scan findings in clear, readable natural language using short bullets where useful.
+22. NEVER output raw JSON, serialized objects, database records, internal snapshots or full wallet addresses.
+23. Do not reproduce the scan context verbatim. Summarize the important findings and explain their significance.
+24. If no previous scan is available, say so plainly. Never invent scan details.
 
 RESPONSE FORMAT:
 For token-specific investigation questions, prefer this structure:
@@ -577,17 +578,84 @@ export async function POST(request: Request) {
       conversation.id
     );
 
+    const normalizedGreeting = message
+      .toLowerCase()
+      .replace(/[.!?,;:\\s]+/g, " ")
+      .trim();
+
+    const isSimpleGreeting =
+      /^(hi|hello|hey|hiya|good morning|good afternoon|good evening|how are you|how are you doing|whats up|what is up|greetings)( there)?$/.test(
+        normalizedGreeting
+      );
+
+    if (isSimpleGreeting) {
+      const answer = requestedTokenMint || conversation.token_mint
+        ? "Hi! I'm ready to help you investigate this token. What would you like to know?"
+        : "Hey! I'm here and ready to help with token research, risk signals, or anything else about RugReflex. What would you like to look into?";
+
+      const tokenForMessage =
+        requestedTokenMint ?? conversation.token_mint ?? null;
+
+      await admin.from("chat_messages").insert([
+        {
+          conversation_id: conversation.id,
+          role: "user",
+          content: message,
+          token_mint: tokenForMessage,
+        },
+        {
+          conversation_id: conversation.id,
+          role: "assistant",
+          content: answer,
+          token_mint: tokenForMessage,
+        },
+      ]);
+
+      return NextResponse.json({
+        answer,
+        conversationId: conversation.id,
+        tokenMint: tokenForMessage,
+        context: {
+          liveTokenData: false,
+          previousScans: 0,
+          previousMessages: previousMessages.length,
+        },
+      });
+    }
+
     const scans = await getScanHistory(
       admin,
       userId,
       visitorId
     );
 
+    console.log("RugReflex chat scan-memory:", {
+      userId,
+      visitorId,
+      scanCount: scans.length,
+      latestScan: scans[0]?.token_mint ?? null,
+    });
+
     const detectedMint = detectMint(message);
+
+    const asksForLatestScan =
+      /\b(last|latest|most recent|recent|previous)\b.*\b(scan|scanned|investigation)\b/i.test(
+        message
+      ) ||
+      /\b(scan|scanned|investigation)\b.*\b(last|latest|most recent|recent|previous)\b/i.test(
+        message
+      );
+
+    const latestScanMint =
+      asksForLatestScan && scans[0]?.token_mint
+        ? scans[0].token_mint
+        : null;
+
     const mint =
       requestedTokenMint ??
       detectedMint ??
       conversation.token_mint ??
+      latestScanMint ??
       null;
 
     let tokenContext = "";
@@ -603,9 +671,11 @@ export async function POST(request: Request) {
       }
     }
 
-    const currentScan = mint
-      ? scans.find((scan) => scan.token_mint === mint)
-      : null;
+    const currentScan = asksForLatestScan
+      ? scans[0] ?? null
+      : mint
+        ? scans.find((scan) => scan.token_mint === mint) ?? null
+        : null;
 
     const currentScanContext = currentScan
       ? [
@@ -619,8 +689,7 @@ export async function POST(request: Request) {
           `Top 10 holder percentage: ${currentScan.top_10_percentage ?? "Unknown"}`,
           `Mint authority active: ${currentScan.mint_authority_active ?? "Unknown"}`,
           `Freeze authority active: ${currentScan.freeze_authority_active ?? "Unknown"}`,
-          `Scanner report snapshot: ${currentScan.report_snapshot ? JSON.stringify(currentScan.report_snapshot) : "Unknown"}`,
-        ].join("\n")
+            ].join("\n")
       : "";
 
     const recentScanContext =
@@ -633,9 +702,11 @@ export async function POST(request: Request) {
             .join("\n")}`
         : "";
 
-    const historyContext = [currentScanContext, recentScanContext]
-      .filter(Boolean)
-      .join("\n\n");
+    const historyContext = asksForLatestScan
+      ? currentScanContext
+      : [currentScanContext, recentScanContext]
+          .filter(Boolean)
+          .join("\n\n");
 
     let researchContext = "";
 

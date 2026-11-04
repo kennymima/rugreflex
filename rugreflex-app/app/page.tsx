@@ -1,5 +1,6 @@
 import Link from "next/link";
 import PromotionContact from "./components/PromotionContact";
+import LatestAnnouncement from "./components/LatestAnnouncement";
 import RugReflexNav from "@/app/components/RugReflexNav";
 
 export default function Home() {
@@ -129,6 +130,8 @@ export default function Home() {
           </div>
         </div>
 
+        <LatestAnnouncement />
+
         <section className="mx-auto mt-20 max-w-6xl rounded-3xl border border-white/[0.07] bg-gradient-to-br from-[#2b0813]/70 to-[#160409]/70 p-7 sm:p-10">
           <div className="grid gap-8 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
@@ -162,28 +165,7 @@ export default function Home() {
         <PromotionContact />
       </div>
 
-      <footer className="border-t border-white/[0.07]">
-        <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-8 sm:px-6 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-sm font-black text-[#64122b]">
-              R
-            </div>
 
-            <div>
-              <p className="text-sm font-black tracking-[0.08em]">
-                RUGREFLEX
-              </p>
-              <p className="mt-1 text-[9px] uppercase tracking-[0.18em] text-white/25">
-                Solana Token Risk Intelligence
-              </p>
-            </div>
-          </div>
-
-          <p className="text-[10px] text-white/20">
-            Observed intelligence — not financial advice.
-          </p>
-        </div>
-      </footer>
     </main>
   );
 }

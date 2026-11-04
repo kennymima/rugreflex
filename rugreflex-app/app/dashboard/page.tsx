@@ -360,6 +360,29 @@ export default function DashboardPage() {
           </div>
         </header>
 
+        {/* ANTI-RUG DETECTIVE — additive dashboard entry */}
+        <section className="mt-8 rounded-2xl border border-red-500/20 bg-gradient-to-r from-red-950/30 to-transparent p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-400">
+                RugReflex Protection
+              </p>
+              <h2 className="mt-2 text-xl font-bold text-white">
+                Anti-Rug Detective
+              </h2>
+              <p className="mt-2 max-w-2xl text-sm text-gray-400">
+                Register watch-only wallets, discover token holdings and configure liquidity-protection alerts.
+              </p>
+            </div>
+            <a
+              href="/ard"
+              className="rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-500"
+            >
+              Open ARD Workspace →
+            </a>
+          </div>
+        </section>
+
         {/* OVERVIEW */}
         <section className="mt-8">
           <div className="mb-4">
@@ -922,14 +945,6 @@ export default function DashboardPage() {
           </div>
         </section>
 
-        {/* FOOTER */}
-        <footer className="mt-10 border-t border-white/10 pt-6 pb-4">
-          <p className="text-xs leading-5 text-white/30">
-            RugReflex provides observed blockchain and market risk analysis.
-            Scores and signals are not guarantees of safety, future
-            performance or token outcomes. Always conduct your own research.
-          </p>
-        </footer>
       </div>
       </main>
     </>
