@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import RugReflexNav from "@/app/components/RugReflexNav";
 import AuthGateModal from "@/app/components/AuthGateModal";
+import CreatorChallenges from "./CreatorChallenges";
 
 type Mission = {
   id: string;
@@ -29,6 +30,7 @@ type DailyQuestion = {
 
 type Dashboard = {
   success: boolean;
+  authenticated: boolean;
   active: boolean;
   pointsBalance: number;
   missions: Mission[];
@@ -41,6 +43,21 @@ type CampaignStatus = {
   endsAt?: string | null;
 };
 
+type DailyLoginStatus = {
+  success: boolean;
+  authenticated: boolean;
+  active: boolean;
+  canClaim: boolean;
+  streakCount: number;
+  lastClaimAt: string | null;
+  nextClaimAt: string | null;
+  lastReward?: {
+    basePoints: number;
+    bonusPoints: number;
+    totalPoints: number;
+  } | null;
+};
+
 export default function MiningPage() {
   const [campaign, setCampaign] = useState<CampaignStatus | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -48,6 +65,11 @@ export default function MiningPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
+
+  const [dailyLogin, setDailyLogin] = useState<DailyLoginStatus | null>(null);
+  const [claimLoading, setClaimLoading] = useState(false);
+  const [claimMessage, setClaimMessage] = useState("");
+  const [countdownNow, setCountdownNow] = useState(Date.now());
 
   const [evidence, setEvidence] = useState<Record<string, string>>({});
   const [platforms, setPlatforms] = useState<Record<string, string>>({});
@@ -80,8 +102,25 @@ export default function MiningPage() {
       throw new Error(data.error || "Unable to load Mining dashboard.");
     }
 
-    setAuthenticated(true);
+    setAuthenticated(Boolean(data.authenticated));
     setDashboard(data);
+  }, []);
+
+  const loadDailyLogin = useCallback(async () => {
+    try {
+      const response = await fetch("/api/mining/daily-login", {
+        cache: "no-store",
+      });
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Unable to load Daily Login status.");
+      }
+
+      setDailyLogin(data);
+    } catch (err) {
+      console.error("Daily Login status:", err);
+    }
   }, []);
 
   const loadPage = useCallback(async () => {
@@ -100,7 +139,7 @@ export default function MiningPage() {
       }
 
       setCampaign(statusData);
-      await loadDashboard();
+      await Promise.all([loadDashboard(), loadDailyLogin()]);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to load REFLEX Mining."
@@ -108,11 +147,20 @@ export default function MiningPage() {
     } finally {
       setLoading(false);
     }
-  }, [loadDashboard]);
+  }, [loadDashboard, loadDailyLogin]);
 
   useEffect(() => {
     loadPage();
   }, [loadPage]);
+
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCountdownNow(Date.now());
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, []);
 
   async function submitMission(mission: Mission) {
     if (!authenticated) {
@@ -175,6 +223,41 @@ export default function MiningPage() {
     }
   }
 
+  async function claimDailyLogin() {
+    if (!authenticated) {
+      setAuthOpen(true);
+      return;
+    }
+
+    if (!active || !dailyLogin?.canClaim || claimLoading) return;
+
+    setClaimLoading(true);
+    setClaimMessage("");
+
+    try {
+      const response = await fetch("/api/mining/daily-login/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Unable to claim Daily Login reward.");
+      }
+
+      setClaimMessage("Daily Login reward claimed successfully!");
+      await Promise.all([loadDashboard(), loadDailyLogin()]);
+    } catch (err) {
+      setClaimMessage(
+        err instanceof Error ? err.message : "Daily Login claim failed."
+      );
+      await loadDailyLogin();
+    } finally {
+      setClaimLoading(false);
+    }
+  }
+
   async function submitAnswer() {
     if (!authenticated) {
       setAuthOpen(true);
@@ -222,17 +305,37 @@ export default function MiningPage() {
   const active = Boolean(campaign?.active);
   const question = dashboard?.dailyQuestion;
 
+  const dailyLoginRemainingMs = dailyLogin?.nextClaimAt
+    ? Math.max(0, new Date(dailyLogin.nextClaimAt).getTime() - countdownNow)
+    : 0;
+
+  const dailyLoginCanClaim = Boolean(
+    active &&
+    dailyLogin?.authenticated &&
+    (dailyLogin.canClaim || (dailyLogin.nextClaimAt && dailyLoginRemainingMs === 0))
+  );
+
+  const dailyLoginCountdown = (() => {
+    const totalSeconds = Math.ceil(dailyLoginRemainingMs / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  })();
+
+
   return (
     <main className="min-h-screen bg-[#100308] text-white">
       <RugReflexNav showPromotionSubHeader={false} />
 
-      <section className="mx-auto max-w-6xl px-5 pb-20 pt-12 sm:px-8">
-        <div className="mb-10 overflow-hidden rounded-3xl border border-emerald-400/20 bg-gradient-to-br from-emerald-950/50 via-[#1b0710] to-[#100308] p-7 sm:p-10">
+      <section className="mx-auto max-w-7xl px-4 pb-20 pt-8 sm:px-8 sm:pt-12">
+        <div className="relative mb-10 overflow-hidden rounded-[2rem] border border-emerald-400/25 bg-[radial-gradient(ellipse_at_top_right,_rgba(16,185,129,0.18),_transparent_42%),linear-gradient(135deg,#102b22_0%,#160b16_52%,#09090d_100%)] p-7 shadow-[0_24px_80px_rgba(0,0,0,0.35)] sm:p-10 lg:p-12">
           <p className="mb-3 text-xs font-black uppercase tracking-[0.25em] text-emerald-300">
             RUGREFLEX COMMUNITY REWARDS
           </p>
 
-          <h1 className="text-4xl font-black tracking-tight sm:text-6xl">
+          <h1 className="text-4xl font-black tracking-[-0.055em] sm:text-6xl lg:text-7xl">
             REFLEX <span className="text-emerald-300">MINING</span>
           </h1>
 
@@ -250,7 +353,7 @@ export default function MiningPage() {
               {loading ? "CHECKING CAMPAIGN..." : active ? "CAMPAIGN ACTIVE" : "CAMPAIGN INACTIVE"}
             </span>
 
-            {!authenticated && !loading && (
+            {!authenticated && !loading && active && (
               <button
                 onClick={() => setAuthOpen(true)}
                 className="rounded-xl bg-emerald-400 px-5 py-3 text-xs font-black text-[#07140d] transition hover:bg-emerald-300"
@@ -274,8 +377,8 @@ export default function MiningPage() {
         ) : (
           <>
             {authenticated && dashboard && (
-              <div className="mb-10 grid gap-4 sm:grid-cols-3">
-                <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.06] p-6">
+              <div className="mb-10 grid gap-4 sm:grid-cols-3 lg:gap-5">
+                <div className="rounded-3xl border border-emerald-400/25 bg-gradient-to-br from-emerald-400/[0.12] to-emerald-400/[0.025] p-6 shadow-[0_12px_40px_rgba(16,185,129,0.07)] sm:p-7">
                   <p className="text-xs font-bold uppercase tracking-wider text-emerald-300/70">
                     Your REFLEX POINTS
                   </p>
@@ -284,7 +387,7 @@ export default function MiningPage() {
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+                <div className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.065] to-white/[0.02] p-6 shadow-[0_12px_40px_rgba(0,0,0,0.16)] sm:p-7">
                   <p className="text-xs font-bold uppercase tracking-wider text-white/40">
                     Available Missions
                   </p>
@@ -293,7 +396,7 @@ export default function MiningPage() {
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+                <div className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.065] to-white/[0.02] p-6 shadow-[0_12px_40px_rgba(0,0,0,0.16)] sm:p-7">
                   <p className="text-xs font-bold uppercase tracking-wider text-white/40">
                     Campaign Status
                   </p>
@@ -304,14 +407,133 @@ export default function MiningPage() {
               </div>
             )}
 
+            <section className="relative mb-10 overflow-hidden rounded-[2rem] border border-emerald-400/25 bg-[radial-gradient(ellipse_at_top_right,_rgba(16,185,129,0.16),_transparent_45%),linear-gradient(145deg,#102b22_0%,#11151a_55%,#09090d_100%)] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.28)] sm:p-9">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <p className="text-xs font-black uppercase tracking-[0.22em] text-emerald-300">
+                    Daily Rewards
+                  </p>
+                  <h2 className="mt-2 text-2xl font-black sm:text-3xl">
+                    Daily Login Bonus
+                  </h2>
+                  <p className="mt-2 max-w-xl text-sm leading-6 text-white/55">
+                    Check in every day to earn REFLEX POINTS and build your login streak.
+                  </p>
+                </div>
+                <div className="rounded-3xl border border-emerald-300/30 bg-gradient-to-br from-emerald-300/20 to-emerald-500/[0.06] px-7 py-4 text-right shadow-[0_0_35px_rgba(16,185,129,0.10)]">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-300/70">
+                    Daily reward
+                  </p>
+                  <p className="mt-1 text-4xl font-black tracking-tight text-emerald-300">
+                    +10
+                  </p>
+                  <p className="text-[10px] font-bold text-emerald-200/60">
+                    REFLEX POINTS
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-8 grid gap-4 sm:grid-cols-2">
+                <div className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.07] to-black/20 p-6 shadow-inner">
+                  <p className="text-xs font-bold uppercase tracking-wider text-white/40">
+                    Current login streak
+                  </p>
+                  <p className="mt-2 text-3xl font-black text-white">
+                    {dailyLogin?.streakCount ?? 0}
+                    <span className="ml-2 text-sm font-bold text-white/40">days</span>
+                  </p>
+                </div>
+
+                <div className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.07] to-black/20 p-6 shadow-inner">
+                  <p className="text-xs font-bold uppercase tracking-wider text-white/40">
+                    Next reward availability
+                  </p>
+                  <p className="mt-2 text-4xl font-black tracking-tight text-emerald-300 tabular-nums">
+                    {dailyLogin?.nextClaimAt && dailyLoginRemainingMs > 0
+                      ? dailyLoginCountdown
+                      : dailyLoginCanClaim
+                        ? "READY"
+                        : "--:--:--"}
+                  </p>
+                  <p className="mt-1 text-[10px] text-white/35">
+                    24-hour cooldown between successful claims
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 rounded-3xl border border-emerald-400/20 bg-gradient-to-r from-emerald-400/[0.09] via-emerald-400/[0.035] to-transparent p-6">
+                <p className="text-xs font-black uppercase tracking-wider text-emerald-200/70">
+                  Streak milestones
+                </p>
+                <div className="mt-5 grid grid-cols-3 gap-3 sm:gap-4">
+                  <div>
+                    <p className="text-xl font-black text-white">7 days</p>
+                    <p className="mt-1 text-sm font-bold text-emerald-300">+25 bonus</p>
+                  </div>
+                  <div>
+                    <p className="text-xl font-black text-white">14 days</p>
+                    <p className="mt-1 text-sm font-bold text-emerald-300">+50 bonus</p>
+                  </div>
+                  <div>
+                    <p className="text-xl font-black text-white">30 days</p>
+                    <p className="mt-1 text-sm font-bold text-emerald-300">+100 bonus</p>
+                  </div>
+                </div>
+              </div>
+
+              {!authenticated ? (
+                <button
+                  onClick={() => setAuthOpen(true)}
+                  className="mt-5 w-full rounded-2xl bg-emerald-400 px-5 py-4 text-sm font-black text-[#07140d] transition hover:bg-emerald-300"
+                >
+                  SIGN IN TO CLAIM DAILY POINTS
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={claimDailyLogin}
+                    disabled={!active || !dailyLoginCanClaim || claimLoading || !dailyLogin}
+                    className="mt-5 w-full rounded-2xl bg-emerald-400 px-5 py-4 text-sm font-black text-[#07140d] shadow-[0_8px_25px_rgba(16,185,129,0.15)] transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {claimLoading
+                      ? "CLAIMING POINTS..."
+                      : !active
+                        ? "CAMPAIGN NOT OPEN — CLAIM LOCKED"
+                        : dailyLoginCanClaim
+                          ? "CLAIM DAILY POINTS (+10)"
+                          : "DAILY POINTS ALREADY CLAIMED"}
+                  </button>
+
+                  {!active && (
+                    <p className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-4 text-xs leading-5 text-amber-200/80">
+                      Your daily claim button will become active when the REFLEX Mining campaign opens.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {claimMessage && (
+                <p className="mt-3 text-sm leading-6 text-emerald-300">
+                  {claimMessage}
+                </p>
+              )}
+
+              {dailyLogin?.lastReward && (
+                <p className="mt-2 text-xs text-white/40">
+                  Last claim: {dailyLogin.lastReward.totalPoints} points
+                  (10 base + {dailyLogin.lastReward.bonusPoints} bonus).
+                </p>
+              )}
+            </section>
+
             {!active && (
               <div className="mb-10 rounded-2xl border border-amber-400/20 bg-amber-400/[0.04] p-7">
                 <h2 className="text-xl font-black text-amber-200">
                   Mining is not active right now
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-white/50">
-                  The next REFLEX Mining campaign and its missions will appear
-                  here when the campaign opens.
+                  Published missions are visible below. Submissions and point
+                  rewards will become available when the campaign opens.
                 </p>
               </div>
             )}
@@ -411,6 +633,14 @@ export default function MiningPage() {
                     </div>
                   )}
                 </section>
+              </>
+            )}
+
+                <CreatorChallenges
+                  active={active}
+                  authenticated={authenticated}
+                  onSignIn={() => setAuthOpen(true)}
+                />
 
                 <section>
                   <div className="mb-5">
@@ -433,35 +663,35 @@ export default function MiningPage() {
                       </p>
                     </div>
                   ) : (
-                    <div className="grid gap-5 md:grid-cols-2">
+                    <div className="grid gap-5 lg:grid-cols-2 xl:gap-6">
                       {dashboard.missions.map((mission) => (
                         <article
                           key={mission.id}
-                          className="rounded-2xl border border-white/10 bg-white/[0.03] p-6"
+                          className="rounded-3xl border border-white/[0.09] bg-gradient-to-br from-white/[0.065] to-white/[0.02] p-6 shadow-[0_12px_40px_rgba(0,0,0,0.16)] sm:p-7"
                         >
-                          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                            <span className="rounded-full bg-white/[0.06] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-white/50">
+                          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                            <span className="rounded-full border border-emerald-400/15 bg-emerald-400/[0.07] px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.14em] text-emerald-200/75">
                               {mission.category}
                             </span>
-                            <span className="text-sm font-black text-emerald-300">
+                            <span className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.08] px-3 py-2 text-xs font-black tracking-wide text-emerald-300">
                               {mission.reward_points} POINTS
                             </span>
                           </div>
 
-                          <h3 className="text-lg font-black">
+                          <h3 className="text-xl font-black tracking-tight text-white sm:text-2xl">
                             {mission.title}
                           </h3>
-                          <p className="mt-3 min-h-12 text-sm leading-6 text-white/50">
+                          <p className="mt-3 min-h-12 text-sm leading-7 text-white/60">
                             {mission.description}
                           </p>
 
-                          <div className="mt-4 text-xs text-white/35">
+                          <div className="mt-5 border-t border-white/[0.07] pt-4 text-xs font-medium text-white/45">
                             {mission.approval_required
                               ? "Evidence reviewed by the RugReflex team"
                               : "Completion verification required"}
                           </div>
 
-                          {authenticated ? (
+                          {active && authenticated ? (
                             <div className="mt-5 space-y-3">
                               <select
                                 value={platforms[mission.id] || "other"}
@@ -471,7 +701,7 @@ export default function MiningPage() {
                                     [mission.id]: event.target.value,
                                   }))
                                 }
-                                className="w-full rounded-xl border border-white/10 bg-[#100308] px-4 py-3 text-sm text-white outline-none focus:border-emerald-400/50"
+                                className="w-full rounded-2xl border border-white/10 bg-[#090d0c] px-4 py-3.5 text-sm text-white outline-none transition focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/10"
                               >
                                 <option value="other">Other platform</option>
                                 <option value="x">X / Twitter</option>
@@ -506,13 +736,13 @@ export default function MiningPage() {
                                 }
                                 placeholder="Additional details (optional)"
                                 rows={2}
-                                className="w-full resize-y rounded-xl border border-white/10 bg-[#100308] px-4 py-3 text-sm text-white outline-none placeholder:text-white/25 focus:border-emerald-400/50"
+                                className="w-full resize-y rounded-2xl border border-white/10 bg-[#090d0c] px-4 py-3.5 text-sm text-white outline-none transition placeholder:text-white/25 focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/10"
                               />
 
                               <button
                                 onClick={() => submitMission(mission)}
                                 disabled={submittingMission === mission.id}
-                                className="w-full rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-xs font-black text-emerald-300 transition hover:bg-emerald-400/20 disabled:opacity-50"
+                                className="w-full rounded-2xl border border-emerald-300/30 bg-gradient-to-r from-emerald-400/15 to-emerald-300/[0.06] px-4 py-4 text-xs font-black tracking-wider text-emerald-200 shadow-[0_8px_25px_rgba(16,185,129,0.07)] transition hover:border-emerald-300/50 hover:bg-emerald-400/20 disabled:opacity-50"
                               >
                                 {submittingMission === mission.id
                                   ? "SUBMITTING..."
@@ -525,21 +755,23 @@ export default function MiningPage() {
                                 </p>
                               )}
                             </div>
-                          ) : (
+                          ) : active ? (
                             <button
                               onClick={() => setAuthOpen(true)}
                               className="mt-5 w-full rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-xs font-black text-emerald-300 transition hover:bg-emerald-400/20"
                             >
                               SIGN IN TO PARTICIPATE
                             </button>
+                          ) : (
+                            <div className="mt-6 rounded-2xl border border-amber-400/20 bg-gradient-to-br from-amber-400/[0.09] to-amber-400/[0.025] p-5 text-xs leading-6 text-amber-100/80 shadow-inner">
+                              Mission submissions are locked while the REFLEX Mining campaign is inactive. You can complete this mission when the campaign opens.
+                            </div>
                           )}
                         </article>
                       ))}
                     </div>
                   )}
                 </section>
-              </>
-            )}
           </>
         )}
       </section>

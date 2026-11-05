@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import MissionManager from "./MissionManager";
 import SubmissionReview from "./SubmissionReview";
+import QuestionBank from "./QuestionBank";
+import CreatorChallengeManager from "./CreatorChallengeManager";
+import CreatorSubmissionReview from "./CreatorSubmissionReview";
 
 type Campaign = {
   enabled: boolean;
@@ -188,8 +191,11 @@ export default function MiningAdminPage() {
           </button>
         </section>
 
+        <QuestionBank />
         <MissionManager />
         <SubmissionReview />
+        <CreatorChallengeManager />
+        <CreatorSubmissionReview />
       </div>
     </main>
   );
