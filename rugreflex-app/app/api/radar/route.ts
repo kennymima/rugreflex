@@ -23,6 +23,8 @@ type IntelligenceResult = {
     topHolderPercentage?: number;
     top10Percentage?: number;
     concentrationRisk?: string;
+    totalAccounts?: number;
+    scanComplete?: boolean;
   };
   deployer?: {
     confidence?: string;
@@ -357,6 +359,10 @@ function hardQualificationGate(
   /*
    * CRITICAL HOLDER CONCENTRATION
    */
+  if (holders.scanComplete !== true) {
+    reasons.push("Holder scan incomplete or unavailable");
+  }
+
   if (
     numberOrZero(
       holders.topHolderPercentage
@@ -471,10 +477,9 @@ async function getIntelligence(
       securityResponse?.security || undefined,
 
     holders:
-      holdersResponse?.holders ||
-      holdersResponse?.data ||
-      holdersResponse ||
-      undefined,
+      holdersResponse?.success === true
+        ? holdersResponse
+        : undefined,
 
     deployer:
       deployerResponse?.deployer || undefined,

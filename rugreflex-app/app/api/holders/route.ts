@@ -92,6 +92,7 @@ export async function GET(request: Request) {
     const allAccounts: any[] = [];
 
     let page = 1;
+    let scanComplete = false;
 
     /*
      * MVP limit.
@@ -138,6 +139,7 @@ export async function GET(request: Request) {
         holdersData.result?.token_accounts || [];
 
       if (accounts.length === 0) {
+        scanComplete = true;
         break;
       }
 
@@ -147,6 +149,7 @@ export async function GET(request: Request) {
        * Fewer than 1,000 means this is the final page.
        */
       if (accounts.length < 1000) {
+        scanComplete = true;
         break;
       }
 
@@ -163,6 +166,7 @@ export async function GET(request: Request) {
 
         totalAccounts: 0,
         totalHolders: 0,
+        scanComplete: false,
 
         totalSupply,
         decimals,
@@ -222,7 +226,7 @@ export async function GET(request: Request) {
         percentage:
           totalSupply > 0
             ? Number(
-                ((amount / totalSupply) * 100).toFixed(6)
+                ((amount / totalSupply) * 100).toFixed(15)
               )
             : 0,
       }))
@@ -253,10 +257,13 @@ export async function GET(request: Request) {
     // 7. CONCENTRATION LEVELS
     // =====================================================
 
-    const topHolderPercentage =
-      holders.length > 0
-        ? holders[0].percentage
+    const rawTopHolderPercentage =
+      holders.length > 0 && totalSupply > 0
+        ? (holders[0].amount / totalSupply) * 100
         : 0;
+
+    const topHolderPercentage =
+      Number(rawTopHolderPercentage.toFixed(6));
 
     const top5Percentage =
       calculateConcentration(5);
@@ -281,11 +288,11 @@ export async function GET(request: Request) {
       holders.length === 0
     ) {
       concentrationRisk = "UNKNOWN";
-    } else if (topHolderPercentage >= 50) {
+    } else if (rawTopHolderPercentage >= 50) {
       concentrationRisk = "VERY HIGH";
-    } else if (topHolderPercentage >= 25) {
+    } else if (rawTopHolderPercentage >= 25) {
       concentrationRisk = "HIGH";
-    } else if (topHolderPercentage >= 10) {
+    } else if (rawTopHolderPercentage >= 10) {
       concentrationRisk = "MEDIUM";
     } else if (top10Percentage >= 50) {
       concentrationRisk = "HIGH";
@@ -304,6 +311,7 @@ export async function GET(request: Request) {
        * Number of token accounts actually scanned.
        */
       totalAccounts: allAccounts.length,
+      scanComplete,
 
       /*
        * Number of unique wallet owners.

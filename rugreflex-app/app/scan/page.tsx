@@ -2724,7 +2724,11 @@ function Home() {
 
                                       <span className="font-mono text-[10px] text-white/50">
                                         {
-                                          holder.percentage
+                                          holder.percentage >= 0.01
+                                            ? holder.percentage.toFixed(2)
+                                            : holder.percentage >= 0.000001
+                                              ? holder.percentage.toFixed(6)
+                                              : holder.percentage.toExponential(2)
                                         }
                                         %
                                       </span>
