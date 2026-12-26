@@ -42,6 +42,9 @@ type RadarToken = {
   qualifiedAlpha?: boolean;
   alphaStage?: "EARLY_ALPHA" | "EMERGING_ALPHA" | "QUALIFIED_ALPHA" | null;
   qualificationReasons?: string[];
+  earlyDiscovery?: boolean;
+  earlyDiscoveryChecks?: Record<string, boolean> | null;
+  earlyDiscoveryReasons?: string[];
 };
 
 type Filter =
@@ -49,6 +52,7 @@ type Filter =
   | "ACTIVE"
   | "EARLY"
   | "WATCHLIST"
+  | "EARLY_DISCOVERY"
   | "EARLY_ALPHA"
   | "EMERGING_ALPHA"
   | "QUALIFIED_ALPHA";
@@ -134,6 +138,8 @@ function filterToken(token: RadarToken, filter: Filter) {
       return score >= 40 && score <= 59;
     case "ACTIVE":
       return score >= 60 && score <= 79;
+    case "EARLY_DISCOVERY":
+      return token.earlyDiscovery === true;
     case "EARLY_ALPHA":
       return token.alphaStage === "EARLY_ALPHA";
     case "EMERGING_ALPHA":
@@ -339,8 +345,8 @@ export default function RadarPage() {
                     Live intelligence terminal
                   </p>
                   <p className="mt-1 text-xs text-white/30">
-                    Only observable market signals that pass the current
-                    RugReflex Radar gate are surfaced.
+                    Radar surfaces market candidates; Early Discovery and
+                    Alpha qualification are evaluated separately.
                   </p>
                 </div>
 
@@ -351,6 +357,7 @@ export default function RadarPage() {
                       ["ACTIVE", "Active"],
                       ["EARLY", "Early"],
                       ["WATCHLIST", "Watchlist"],
+                      ["EARLY_DISCOVERY", "Early Discovery"],
                       ["EARLY_ALPHA", "Early Alpha"],
                       ["EMERGING_ALPHA", "Emerging Alpha"],
                       ["QUALIFIED_ALPHA", "Qualified Alpha"],
@@ -571,15 +578,17 @@ export default function RadarPage() {
                                 </p>
                               </div>
 
-                              <span className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.08] px-2.5 py-1.5 text-[8px] font-black uppercase tracking-[0.12em] text-emerald-300">
-                                QUALIFIED
+                              <span className={`rounded-lg border px-2.5 py-1.5 text-[8px] font-black uppercase tracking-[0.12em] ${token.qualifiedAlpha === true ? "border-emerald-400/20 bg-emerald-500/[0.08] text-emerald-300" : token.earlyDiscovery === true ? "border-amber-400/20 bg-amber-500/[0.08] text-amber-300" : "border-white/[0.08] bg-white/[0.03] text-white/45"}`}>
+                                {token.qualifiedAlpha === true ? "QUALIFIED" : token.earlyDiscovery === true ? "EARLY DISCOVERY" : "NOT QUALIFIED"}
                               </span>
                             </div>
 
                             <p className="mt-4 text-xs leading-6 text-white/40">
-                              This token passed the current Radar market-quality
-                              gate. Qualification is an observable signal and
-                              does not constitute financial advice or a guarantee.
+                              {token.qualifiedAlpha === true
+                                ? "This token passed the current Radar qualification gate. This observable signal is not a guarantee."
+                                : token.earlyDiscovery === true
+                                  ? "This token meets the separate Early Discovery criteria. It has not necessarily passed the Qualified Alpha gate."
+                                  : "This token is surfaced for market observation but has not passed the Qualified Alpha or Early Discovery criteria."}
                             </p>
 
                             <div className="mt-4 flex flex-wrap gap-2">

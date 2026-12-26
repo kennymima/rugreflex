@@ -20,6 +20,7 @@ type IntelligenceResult = {
   };
   holders?: {
     totalHolders?: number;
+    totalSupply?: number;
     topHolderPercentage?: number;
     top10Percentage?: number;
     concentrationRisk?: string;
@@ -795,9 +796,40 @@ export async function GET(
         )
         .slice(0, 8);
 
+    const earlyDiscoveryCandidates =
+      validCandidates
+        .filter((candidate) => {
+          const createdAt = Number(candidate.pairCreatedAt);
+          const ageMs = Date.now() - createdAt;
+          const marketCap = numberOrZero(candidate.marketCap);
+
+          return (
+            Number.isFinite(createdAt) &&
+            createdAt > 0 &&
+            ageMs >= 0 &&
+            ageMs <= 24 * 60 * 60 * 1000 &&
+            marketCap >= 50_000 &&
+            marketCap <= 500_000 &&
+            numberOrZero(candidate.liquidityUsd) > 20_000
+          );
+        })
+        .filter(
+          (candidate) =>
+            !enrichmentCandidates.some(
+              (item) => item.tokenAddress === candidate.tokenAddress
+            )
+        )
+        .sort((a, b) => b.marketScore - a.marketScore)
+        .slice(0, 8);
+
+    const allEnrichmentCandidates = [
+      ...enrichmentCandidates,
+      ...earlyDiscoveryCandidates,
+    ];
+
     const enriched =
       await Promise.all(
-        enrichmentCandidates.map(
+        allEnrichmentCandidates.map(
           async (candidate) => {
             const intelligence =
               await getIntelligence(
@@ -836,6 +868,53 @@ export async function GET(
                     ? "EARLY_ALPHA"
                     : null;
 
+            const createdAt = Number(candidate.pairCreatedAt);
+            const pairAgeMs = Date.now() - createdAt;
+            const marketCap = numberOrZero(candidate.marketCap);
+            const liquidityUsd = numberOrZero(candidate.liquidityUsd);
+            const holders = intelligence.holders;
+            const top10 = holders?.top10Percentage;
+
+            const validHolderScan =
+              holders?.scanComplete === true &&
+              numberOrZero(holders.totalSupply) > 0 &&
+              numberOrZero(holders.totalHolders) > 0 &&
+              typeof top10 === "number" &&
+              Number.isFinite(top10);
+
+            const earlyDiscoveryChecks = {
+              pairAge:
+                Number.isFinite(createdAt) &&
+                createdAt > 0 &&
+                pairAgeMs >= 0 &&
+                pairAgeMs <= 24 * 60 * 60 * 1000,
+              marketCap: marketCap >= 50_000 && marketCap <= 500_000,
+              liquidity: liquidityUsd > 20_000,
+              holderScan: validHolderScan,
+              top10Concentration: validHolderScan && top10 < 25,
+            };
+
+            const earlyDiscovery =
+              Object.values(earlyDiscoveryChecks).every(Boolean);
+
+            const earlyDiscoveryReasons = [
+              earlyDiscoveryChecks.pairAge
+                ? "Pair age is within 24 hours"
+                : "Pair age is outside the 24-hour window or unavailable",
+              earlyDiscoveryChecks.marketCap
+                ? "Market cap is within $50K–$500K"
+                : "Market cap is outside the $50K–$500K range",
+              earlyDiscoveryChecks.liquidity
+                ? "Liquidity is above $20K"
+                : "Liquidity does not exceed $20K",
+              earlyDiscoveryChecks.holderScan
+                ? "Holder scan is complete and valid"
+                : "Holder scan is incomplete or unavailable",
+              earlyDiscoveryChecks.top10Concentration
+                ? "Top-10 concentration is below 25%"
+                : "Top-10 concentration is 25% or higher, or unavailable",
+            ];
+
             const qualificationReasons =
               [
                 `Alpha Score: ${alphaScore}%`,
@@ -856,6 +935,10 @@ export async function GET(
               qualifiedAlpha,
 
               alphaStage,
+
+              earlyDiscovery,
+              earlyDiscoveryChecks,
+              earlyDiscoveryReasons,
 
               qualificationChecks: {
                 alphaScoreThreshold:
@@ -928,6 +1011,12 @@ export async function GET(
             qualifiedAlpha: false,
 
             alphaStage: null,
+
+            earlyDiscovery: false,
+            earlyDiscoveryChecks: null,
+            earlyDiscoveryReasons: [
+              "Early Discovery intelligence evaluation not performed",
+            ],
 
             qualificationChecks: {
               alphaScoreThreshold:
